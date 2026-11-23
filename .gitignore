@@ -1,0 +1,9 @@
+target/
+bin/
+.vscode/
+src/main/java/generated/
+*.class
+project.jar
+project5.jar
+submission.zip
+.DS_Store
