@@ -7,3 +7,5 @@ project.jar
 project5.jar
 submission.zip
 .DS_Store
+__pycache__/
+*.pyc
