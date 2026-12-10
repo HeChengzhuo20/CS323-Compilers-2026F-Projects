@@ -62,6 +62,10 @@ final class IRGenerateContext {
         return "%" + base + "." + nextId++;
     }
 
+    String freshLabel(String base) {
+        return base + "." + nextId++;
+    }
+
     void beginFunction() {
         body = new StringBuilder();
         prologue = new StringBuilder();
