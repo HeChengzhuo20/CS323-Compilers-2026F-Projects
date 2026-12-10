@@ -20,10 +20,32 @@ runtime/runtime.c               固定 read/write/pow 与 C main 调用 SPL main
 examples/                       5 个最小 SPL + stdin + stdout 例子
 testcases/project5/in/          3 个公开正式测试输入文件
 testcases/project5/out/         3 个公开预期输出文件
-TESTDATA_FORMAT.md              输入/输出格式说明
-docs/Project5_LLVM_IR_Generation_v9.pdf  课程 Project 说明
+docs/project5(Chinese).pdf  课程 Project 说明
 Makefile                        本地构建、测试、提交
 ```
+
+## 编译流程与模块分工
+
+`Main.translate` 用 ANTLR 将 SPL 源码解析成 `Splc.ProgramContext`，交给 `IRGenerator.generate`。生成器按源码顺序访问声明和函数体，返回一个 LLVM IR 模块。执行程序时，框架先用 `opt-19` 验证 IR，再用 `clang-19` 将它与 `runtime/runtime.c` 链接。运行时的 C 入口调用 SPL 的 `main0()`，并提供 `read`、`write` 和整数幂运算。
+
+| 模块 | 在生成过程中负责什么 |
+| --- | --- |
+| `IRGenerator` | 初始化运行时函数签名和全局作用域，按语法树节点把声明、函数体和表达式分派给对应模块。 |
+| `DeclarationEmitter`、`FunctionEmitter` | 前者登记结构体字段和全局变量；后者先登记函数签名，再绑定形参、生成函数体，使函数体内可以解析自身的名字。 |
+| `StatementEmitter` | 进入和退出嵌套作用域，为局部变量分配存储，并在声明出现的位置生成初始化代码。 |
+| `ExpressionEmitter` | 用 `value` 求值、用 `address` 计算地址、用 `condition` 按真假跳转。表达式语句走求值入口，局部变量初始化直接使用返回的值。 |
+| `IRGenerateContext` | 各模块共享作用域栈、结构体和函数表、临时名与标签计数器。函数入口的 `alloca` 与函数体指令分开收集，结束函数时一并输出。 |
+| `Symbols.java`、`Type.java` | 保存变量的类型与地址、函数签名、数组维度和结构体字段顺序，供名称查找和 LLVM 类型、字段索引计算使用。 |
+
+### 表达式为什么有三个入口
+
+以 `a[i] = b + 1` 为例，`address(a[i])` 根据数组类型和下标生成 `getelementptr`，得到写入位置；`value(b + 1)` 读取变量并生成加法。赋值生成 `store` 后返回刚写入的值，因此外层表达式可以继续使用它。读取 `a[i]` 时则从同一地址生成 `load`。多维数组每次下标访问剥去一层维度，数组形参按地址传递，结构体参数按值传递。
+
+`condition(e, trueLabel, falseLabel)` 负责生成条件跳转。对 `a && b`，只有左侧为真才进入右侧基本块；对 `a || b`，只有左侧为假才进入右侧块。因此 `0 && read()` 会跳过读输入的调用。在 `x = a && b` 这样的值上下文中，`value` 建立真假出口和汇合块，再用 `phi i32` 把两条路径合成整数 `1` 或 `0`。
+
+### 语句控制流的接入位置
+
+当前实现已经生成逻辑表达式内部的分支。`if`、`while` 和显式 `return` 的语句 Visitor 仍待补全：条件语句可复用 `condition`，循环需要从循环体末尾跳回条件块，返回语句需要用 `value` 取得返回值并终结当前块。`IRGenerateContext.emitTerminator` 和 `startBasicBlock` 维护基本块的终结状态；目前函数结束时，尚未终结的块会得到默认零值返回。
 
 ## 构建与自测
 
@@ -41,7 +63,7 @@ make handin
 make clean
 ```
 
-`make test` 运行 5 个简单例子及 30 组公开正式测试。Starter 的 `IRGenerator` 还没有实现，因此初始 `make test` **预期不会通过行为测试**；`make build` 仍应能编译。
+`make test` 运行 5 个简单例子及 30 组公开正式测试。行为测试比较程序实际输出，覆盖表达式、声明、函数和语句控制流。
 
 本地调试与正式评测中，生成程序每组输入的执行时限统一为 5 秒。
 
@@ -74,7 +96,7 @@ CASES 2
 === END ===
 ```
 
-详细约束见 [TESTDATA_FORMAT.md](TESTDATA_FORMAT.md)。不需要统计字节数、进行 Base64 或十六进制编码。`make test` 会自动解析和比较，学生不需要在 `IRGenerator` 中处理测试协议。
+格式解析见 `scripts/caseio.py`。不需要统计字节数、进行 Base64 或十六进制编码。`make test` 会自动解析和比较，学生不需要在 `IRGenerator` 中处理测试协议。
 
 ## 提交和评分
 
