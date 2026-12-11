@@ -28,15 +28,16 @@ final class FunctionEmitter {
             }
         }
 
-        ctx.registerFunction(new FuncInfo(
-                name, returnType, List.copyOf(parameterTypes)));
+        String llvmName = name.equals("main0") ? name : "spl.fn." + name;
+        FuncInfo function = new FuncInfo(name, llvmName, returnType, List.copyOf(parameterTypes));
+        ctx.registerFunction(function);
         ctx.pushScope(new Scope(ctx.globalScope()));
         ctx.beginFunction();
 
         StringBuilder signature = new StringBuilder("define ")
                 .append(returnType.llvm())
                 .append(" @")
-                .append(name)
+                .append(function.llvmName())
                 .append("(");
 
         for (int i = 0; i < parameterTypes.size(); i++) {

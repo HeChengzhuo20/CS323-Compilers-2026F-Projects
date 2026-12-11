@@ -29,7 +29,6 @@ final class ExpressionEmitter {
 
             String tempname = ctx.fresh(call.Identifier().getText());
             FuncInfo funcInfo = ctx.resolveFunction(call.Identifier().getText());
-            String funcName = funcInfo.name();
             Type returnType = funcInfo.returnType();
             List<Type> params = funcInfo.parameterTypes();
             StringJoiner args = new StringJoiner(", ");
@@ -43,7 +42,7 @@ final class ExpressionEmitter {
                     args.add((argType instanceof ArrayType ? "ptr" : argType.llvm()) + " " + argOperand);
                 }
             }
-            ctx.emit(tempname + " = call " + returnType.llvm() + " @" + funcName + "(" + args + ")");
+            ctx.emit(tempname + " = call " + returnType.llvm() + " @" + funcInfo.llvmName() + "(" + args + ")");
 
             return new Value(returnType, tempname);
         }

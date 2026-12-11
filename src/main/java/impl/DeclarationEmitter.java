@@ -26,7 +26,8 @@ final class DeclarationEmitter {
         Splc.VariableDeclContext declaration = definition.variableDecl();
         String name = declaration.Identifier().getText();
         Type type = ctx.resolveDeclaredType(declaration);
-        ctx.emitModule("@" + name + " = global " + type.llvm() + " zeroinitializer");
-        ctx.defineGlobal(name, new VarBinding(type, "@" + name));
+        String address = "@spl.global." + name;
+        ctx.emitModule(address + " = global " + type.llvm() + " zeroinitializer");
+        ctx.defineGlobal(name, new VarBinding(type, address));
     }
 }

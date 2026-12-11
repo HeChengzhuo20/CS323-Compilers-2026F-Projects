@@ -7,7 +7,7 @@ import java.util.Map;
 record VarBinding(Type type, String address) {
 }
 
-record FuncInfo(String name, Type returnType, List<Type> parameterTypes) {
+record FuncInfo(String name, String llvmName, Type returnType, List<Type> parameterTypes) {
 }
 
 final class Scope {

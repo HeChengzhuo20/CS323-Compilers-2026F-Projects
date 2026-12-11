@@ -66,6 +66,10 @@ final class IRGenerateContext {
         return base + "." + nextId++;
     }
 
+    boolean isTerminated() {
+        return terminated;
+    }
+
     void beginFunction() {
         body = new StringBuilder();
         prologue = new StringBuilder();

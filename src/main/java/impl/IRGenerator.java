@@ -8,9 +8,8 @@ public final class IRGenerator extends SplcBaseVisitor<Void> {
     private final IRGenerateContext ctx = new IRGenerateContext();
     private final DeclarationEmitter declarations = new DeclarationEmitter(ctx);
     private final FunctionEmitter functions = new FunctionEmitter(ctx);
-    private final StatementEmitter statements = new StatementEmitter(ctx);
-
     private final ExpressionEmitter expressions = new ExpressionEmitter(ctx);
+    private final StatementEmitter statements = new StatementEmitter(ctx, expressions);
 
     public String generate(Splc.ProgramContext program) {
         ctx.reset();
@@ -19,8 +18,8 @@ public final class IRGenerator extends SplcBaseVisitor<Void> {
         ctx.emitModule("declare i32 @write(i32)");
         ctx.emitModule("declare i32 @__spl_pow(i32, i32)");
         ctx.emitModule("");
-        ctx.registerFunction(new FuncInfo("read", IntType.INSTANCE, List.of()));
-        ctx.registerFunction(new FuncInfo("write", IntType.INSTANCE, List.of(IntType.INSTANCE)));
+        ctx.registerFunction(new FuncInfo("read", "read", IntType.INSTANCE, List.of()));
+        ctx.registerFunction(new FuncInfo("write", "write", IntType.INSTANCE, List.of(IntType.INSTANCE)));
 
         Scope global = new Scope(null);
         ctx.setGlobalScope(global);
@@ -47,6 +46,9 @@ public final class IRGenerator extends SplcBaseVisitor<Void> {
         functions.begin(c);
         try {
             for (Splc.StatementContext statement : c.block().statement()) {
+                if (ctx.isTerminated()) {
+                    break;
+                }
                 visit(statement);
             }
         } finally {
@@ -60,6 +62,9 @@ public final class IRGenerator extends SplcBaseVisitor<Void> {
         statements.enterBlock();
         try {
             for (Splc.StatementContext statement : c.statement()) {
+                if (ctx.isTerminated()) {
+                    break;
+                }
                 visit(statement);
             }
         } finally {
@@ -71,6 +76,24 @@ public final class IRGenerator extends SplcBaseVisitor<Void> {
     @Override
     public Void visitLocalVarStmt(Splc.LocalVarStmtContext c) {
         statements.localVar(c.localVarDef());
+        return null;
+    }
+
+    @Override
+    public Void visitIfStmt(Splc.IfStmtContext c) {
+        statements.ifStmt(c.ifStatement(), this::visitBlock);
+        return null;
+    }
+
+    @Override
+    public Void visitWhileStmt(Splc.WhileStmtContext c) {
+        statements.whileStmt(c.whileStatement(), this::visitBlock);
+        return null;
+    }
+
+    @Override
+    public Void visitReturnStmt(Splc.ReturnStmtContext c) {
+        statements.returnStmt(c.returnStatement());
         return null;
     }
 
