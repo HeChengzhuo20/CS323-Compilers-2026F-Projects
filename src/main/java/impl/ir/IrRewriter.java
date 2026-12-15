@@ -60,16 +60,25 @@ public final class IrRewriter {
     /** Copy an instruction with remapped operands, preserving its result and block references. */
     public static IrInstruction rewrite(IrInstruction i, UnaryOperator<IrValue> r) {
         if (i instanceof Alloca || i instanceof Br) return i;
-        if (i instanceof Load x) return new Load(x.result(), r.apply(x.address()));
+        return remap(i, r, UnaryOperator.identity(), UnaryOperator.identity());
+    }
+
+    /** Shared instruction copier. Keep definitions separate from uses (e.g. parameter substitution). */
+    static IrInstruction remap(IrInstruction i, UnaryOperator<IrValue> r,
+                               UnaryOperator<IrValue.Local> result, UnaryOperator<IrBasicBlock> block) {
+        var dest = i.result() == null ? null : result.apply(i.result());
+        if (i instanceof Alloca x) return new Alloca(dest, x.allocatedType());
+        if (i instanceof Br x) return new Br(block.apply(x.target()));
+        if (i instanceof Load x) return new Load(dest, r.apply(x.address()));
         if (i instanceof Store x) return new Store(r.apply(x.value()), r.apply(x.address()));
-        if (i instanceof Binary x) return new Binary(x.result(), x.op(), r.apply(x.left()), r.apply(x.right()));
-        if (i instanceof Compare x) return new Compare(x.result(), x.pred(), r.apply(x.left()), r.apply(x.right()));
-        if (i instanceof Cast x) return new Cast(x.result(), x.op(), r.apply(x.value()));
-        if (i instanceof Call x) return new Call(x.result(), x.callee(), x.args().stream().map(r).toList());
-        if (i instanceof Gep x) return new Gep(x.result(), x.sourceType(), r.apply(x.base()), x.indices().stream().map(r).toList());
-        if (i instanceof Phi x) return new Phi(x.result(), x.incoming().stream()
-                .map(in -> new Incoming(r.apply(in.value()), in.from())).toList());
-        if (i instanceof CondBr x) return new CondBr(r.apply(x.condition()), x.yes(), x.no());
+        if (i instanceof Binary x) return new Binary(dest, x.op(), r.apply(x.left()), r.apply(x.right()));
+        if (i instanceof Compare x) return new Compare(dest, x.pred(), r.apply(x.left()), r.apply(x.right()));
+        if (i instanceof Cast x) return new Cast(dest, x.op(), r.apply(x.value()));
+        if (i instanceof Call x) return new Call(dest, x.callee(), x.args().stream().map(r).toList());
+        if (i instanceof Gep x) return new Gep(dest, x.sourceType(), r.apply(x.base()), x.indices().stream().map(r).toList());
+        if (i instanceof Phi x) return new Phi(dest, x.incoming().stream()
+                .map(in -> new Incoming(r.apply(in.value()), block.apply(in.from()))).toList());
+        if (i instanceof CondBr x) return new CondBr(r.apply(x.condition()), block.apply(x.yes()), block.apply(x.no()));
         if (i instanceof Ret x) return new Ret(r.apply(x.value()));
         throw new IllegalArgumentException("Unknown instruction");
     }

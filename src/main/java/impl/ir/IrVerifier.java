@@ -1,12 +1,14 @@
 package impl.ir;
 
 import impl.ir.IrInstruction.*;
+import impl.opt.ControlFlowGraph;
+import impl.opt.DominatorTree;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-/** Structural checks at pass boundaries. LLVM verifies full SSA dominance after printing. */
+/** Structural, type and SSA dominance checks at pass boundaries. */
 public final class IrVerifier {
     private IrVerifier() {}
 
@@ -34,7 +36,6 @@ public final class IrVerifier {
     private static void checkFunction(IrFunction f, Set<IrFunction> functions, Set<IrValue.Global> globals) {
         var blocks = f.blocks();
         require(!blocks.isEmpty(), "Missing body");
-        var preds = new HashMap<IrBasicBlock, Set<IrBasicBlock>>();
         var names = new HashSet<String>();
         var defs = new HashMap<IrValue.Local, Definition>();
         for (var p : f.parameters()) {
@@ -44,7 +45,6 @@ public final class IrVerifier {
         for (var b : blocks) {
             require(b.parent() == f && names.add(b.name()), "Invalid block " + b.name());
             require(b.isTerminated(), "Missing terminator in " + b.name());
-            preds.put(b, new HashSet<>());
             int index = 0;
             for (var i : b.body()) {
                 if (i.result() != null) {
@@ -54,52 +54,55 @@ public final class IrVerifier {
                 index++;
             }
         }
+        var cfg = ControlFlowGraph.ANALYSIS.analyze(f);
+        var dom = new DominatorTree(cfg);
         for (var b : blocks) {
-            for (var target : b.successors()) {
-                require(preds.containsKey(target), "Unknown target " + target.name());
-                preds.get(target).add(b);
-            }
-        }
-        require(preds.get(f.entry()).isEmpty(), "Entry has predecessor");
-        for (var b : blocks) {
+            var preds = new HashSet<>(cfg.predecessors(b));
             int position = 0;
             boolean pastPhi = false;
             for (var i : b.body()) {
                 if (i instanceof Phi phi) {
                     require(!pastPhi && !phi.incoming().isEmpty(), "Bad phi position or count");
-                    checkPhi(phi, preds.get(b), defs, globals);
+                    checkPhi(phi, preds, defs, globals, dom);
                 } else {
                     pastPhi = true;
                     checkTypes(i, functions);
-                    for (var v : IrRewriter.operands(i)) checkUse(v, b, position, defs, globals);
+                    for (var v : IrRewriter.operands(i)) checkUse(v, b, position, defs, globals, dom);
                 }
                 position++;
             }
             var term = b.terminator();
             if (term instanceof CondBr br) require(br.condition().type() == Type.I1, "Expected i1");
             if (term instanceof Ret ret) require(ret.value().type().equals(f.returnType()), "Wrong return type");
-            for (var v : IrRewriter.operands(term)) checkUse(v, b, position, defs, globals);
+            for (var v : IrRewriter.operands(term)) checkUse(v, b, position, defs, globals, dom);
         }
     }
 
     private static void checkPhi(Phi phi, Set<IrBasicBlock> preds,
-                                 Map<IrValue.Local, Definition> defs, Set<IrValue.Global> globals) {
+                                 Map<IrValue.Local, Definition> defs, Set<IrValue.Global> globals,
+                                 DominatorTree dom) {
         var seen = new HashSet<IrBasicBlock>();
         for (var in : phi.incoming()) {
             require(in.value().type().equals(phi.result().type()), "Phi type mismatch");
             require(preds.contains(in.from()) && seen.add(in.from()), "Phi predecessors do not match CFG");
             // Phi operands are used on the incoming edges, including loop back edges.
-            checkUse(in.value(), in.from(), in.from().body().size(), defs, globals);
+            checkUse(in.value(), in.from(), in.from().body().size(), defs, globals, dom);
         }
         require(seen.equals(preds), "Phi predecessors do not match CFG");
     }
 
     private static void checkUse(IrValue v, IrBasicBlock block, int position,
-                                 Map<IrValue.Local, Definition> defs, Set<IrValue.Global> globals) {
+                                 Map<IrValue.Local, Definition> defs, Set<IrValue.Global> globals,
+                                 DominatorTree dom) {
         if (v instanceof IrValue.Local local) {
             var def = defs.get(local);
             require(def != null, "Undefined local " + local.name());
-            require(def.block() != block || def.position() < position, "Use before definition: " + local.name());
+            if (def.block() == block) {
+                require(def.position() < position, "Use before definition: " + local.name());
+            } else if (dom.cfg().isReachable(block)) {
+                require(dom.dominates(def.block(), block),
+                        local.name() + " from " + def.block().name() + " does not dominate " + block.name());
+            }
         } else if (v instanceof IrValue.Global global) {
             require(globals.contains(global), "Unknown global " + global.name());
         }

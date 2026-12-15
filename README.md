@@ -23,7 +23,7 @@ LLVM IR
 | 包 | 对外接口 | 约定 |
 |---|---|---|
 | `impl.build` | `IrModule BuildPipeline.build(Splc.ProgramContext program)` | 每次新建 CodegenContext。先注册声明和函数签名，再遍历函数体 |
-| `impl.ir` | `IrBuilder`、`IrRewriter`、`IrVerifier` | 模型与修改工具。对象标识值和块，指令不存 LLVM 文本 |
+| `impl.ir` | `IrBuilder`、`IrRewriter`、`IrCloner`、`IrVerifier` | 模型与修改工具。对象标识值和块，指令不存 LLVM 文本 |
 | `impl.opt` | `boolean PassManager.run(IrModule module)` | 按顺序原地修改，返回本轮是否有修改。启用前后不改变程序的可观察行为 |
 | `impl.llvm` | `String LlvmPrinter.print(IrModule module)` | 只读遍历。负责类型、符号、指令和终结指令的文本输出 |
 
@@ -46,7 +46,8 @@ LLVM IR
 | `IrValue` | Local、Global、IntConstant、Zero，静态方法 i1、i32、i64、zero |
 | `IrInstruction` | Alloca、Load、Store、Binary、Compare、Cast、Call、Gep、Phi、Br、CondBr、Ret |
 | `IrRewriter` | operands、rewrite、replaceAllUses、replaceUses |
-| `IrVerifier` | check(module) 检查基本块、局部定义和块内使用顺序、跳转、调用、GEP 索引和 phi；完整支配关系与 LLVM 类型合法性仍交给 LLVM 验证 |
+| `IrCloner` | cloneBody、cloneRegion，返回新旧块和值的映射 |
+| `IrVerifier` | check(module) 检查基本块、块内使用顺序、可达块间的 SSA 支配关系、跳转、调用、GEP 索引和 phi。Phi 的使用点在对应前驱的末尾 |
 
 1. 名称内部不带 `%` 或 `@`。用 Local 对象作键，不要用打印出来的临时变量名。参数和指令结果共享函数内命名空间。
 2. `body()` 是只读视图，终结指令单独存储。遍历时要覆盖二者。修改指令数量时可逆序删除或先收集修改计划。
@@ -56,12 +57,40 @@ LLVM IR
 
 ## 2. 接入优化
 
-默认顺序为 `Mem2Reg → Inline → ConstantFold → ConstantPropagation → SimplifyCFG → DeadCodeElimination`。初始版本仅接通六个算法入口，均返回 false，保留无优化基线。每个 Pass 独立一个文件。
+### 调度
+
+```text
+输入验证 → Mem2Reg → Inline → 仅当 Inline 有改动时再执行 Mem2Reg
+        → [ConstantFold → ConstantPropagation → SimplifyCFG → DeadCodeElimination]
+          整轮无改动即停止，最多 6 轮
+```
+
+六个优化 Pass 当前均保留空实现。默认调度由 `PassManager` 统一配置，`phases()` 查看各阶段及执行条件，`passes()` 查看展开后的静态列表。用 `Phase.once(...)` 安排单次执行，`Phase.afterChange(...)` 依赖紧邻前一阶段是否修改过 IR，`Phase.repeat(limit, ...)` 限制迭代轮数。后续可在清理阶段之后单独安排循环优化，再跑一组清理。
 
 - 函数级实现 `FunctionPass.runOnFunction(IrFunction)`，框架自动跳过外部声明。
 - 跨函数实现 `Pass.run(IrModule)`，可用于函数内联。只在实际改动时返回 true。管理器先检查输入，再检查每一个返回 true 的 Pass 的输出。
 - 新分析实现 `Analysis<T>.analyze(IrFunction)`。分析本身不修改 IR。
 - 无优化基线用 `new PassManager(List.of())`，单独验证某项用 `new PassManager(List.of(new Mem2Reg()))`。默认顺序集中在 PassManager 无参构造函数。
+
+### 共享分析与改写接口
+
+| 使用场景 | 入口 | 约定 |
+|---|---|---|
+| Mem2Reg 放置 phi 和重命名 | `DominatorTree.ANALYSIS.analyze(f)` | `frontier(b)` 按需计算支配边界，`children(b)` 遍历支配树。入口和不可达块的 `idom(b)` 为空 |
+| 常量传播、死代码删除 | `DefUse.ANALYSIS.analyze(f)`、`IrRewriter.replaceUses` | 替换后重建使用关系。删除指令前还需检查副作用 |
+| SimplifyCFG | `CfgEditor.redirectEdge`、`mergeBlocks`、`removeUnreachableBlocks`、`simplifyPhi` | 新边按目标 phi 结果传入值映射。已有边保留原值。会清空 phi 的重定向会被拒绝 |
+| 内联 | `CfgEditor.splitBlock`、`IrCloner.cloneBody(callee, caller, args)` | 按形参顺序传实参。调用方连接新入口，把各个返回点接到续接块，并合并返回值 |
+| 循环分析与展开 | `LoopInfo.ANALYSIS.analyze(f)`、`IrCloner.cloneRegion(blocks)` | 只识别自然循环，内层优先。同一循环头的回边合并。克隆保留区域外引用，调用方重接边并修复边界 phi |
+
+同一次分析共享快照，避免重复建图。
+
+```java
+var dom = DominatorTree.ANALYSIS.analyze(f);
+var cfg = dom.cfg();
+var loops = new LoopInfo(dom).loops();
+```
+
+修改控制流后重新构建 CFG、支配树和循环信息。修改操作数或定义后重新构建 DefUse。CFG 工具负责维护相邻块的 phi 前驱，调用方负责新值的语义和支配关系。克隆过程中允许存在尚未接好的边，Pass 返回前必须恢复完整 IR。
 
 ## 3. 构建和验收
 
@@ -70,6 +99,9 @@ LLVM IR
 ```bash
 export ANTLR_JAR="$PWD/libs/antlr-4.13.2-complete.jar"
 make test
+# 独立检查支配关系、Phi、CFG 修改、克隆和调度，并用 LLVM 验证生成的 IR
+set -o pipefail
+java -cp target/project.jar src/test/java/impl/ArchitectureTest.java --emit-ir | opt-19 -passes=verify -disable-output
 make ir SOURCE=examples/sample.spl
 make run SOURCE=examples/sample.spl STDIN=examples/sample.stdin
 ```
