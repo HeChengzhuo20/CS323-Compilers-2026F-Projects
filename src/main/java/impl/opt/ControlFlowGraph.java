@@ -4,6 +4,7 @@ import impl.ir.IrBasicBlock;
 import impl.ir.IrFunction;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -17,10 +18,12 @@ public final class ControlFlowGraph {
     private final Map<IrBasicBlock, List<IrBasicBlock>> predecessors = new LinkedHashMap<>();
     private final Map<IrBasicBlock, List<IrBasicBlock>> successors = new LinkedHashMap<>();
     private final Set<IrBasicBlock> reachable = new LinkedHashSet<>();
+    private final List<IrBasicBlock> reversePostOrder;
 
     private ControlFlowGraph(IrFunction function) {
         if (function.external()) throw new IllegalArgumentException("External function has no CFG");
         var blocks = function.blocks();
+        if (blocks.isEmpty()) throw new IllegalStateException("Missing body");
         for (var block : blocks) {
             if (!block.isTerminated()) throw new IllegalStateException("Unfinished block " + block.name());
             predecessors.put(block, new ArrayList<>());
@@ -34,13 +37,26 @@ public final class ControlFlowGraph {
         }
         predecessors.replaceAll((key, edges) -> List.copyOf(edges));
 
-        var pending = new ArrayDeque<IrBasicBlock>();
-        pending.add(function.entry());
-        while (!pending.isEmpty()) {
-            var block = pending.removeFirst();
-            if (reachable.add(block)) pending.addAll(successors.get(block));
+        // Iterative DFS: long chains of generated blocks must fit a small JVM stack.
+        var post = new ArrayList<IrBasicBlock>();
+        var stack = new ArrayDeque<IrBasicBlock>();
+        stack.push(function.entry());
+        reachable.add(function.entry());
+        dfs: while (!stack.isEmpty()) {
+            for (var next : successors.get(stack.peek())) {
+                if (reachable.add(next)) {
+                    stack.push(next);
+                    continue dfs;
+                }
+            }
+            post.add(stack.pop());
         }
+        Collections.reverse(post);
+        reversePostOrder = List.copyOf(post);
     }
+
+    /** Entry first, unreachable blocks omitted. */
+    public List<IrBasicBlock> reversePostOrder() { return reversePostOrder; }
 
     public List<IrBasicBlock> predecessors(IrBasicBlock block) {
         checkBlock(block);
