@@ -1,10 +1,12 @@
 package impl;
 
+import impl.analysis.*;
 import impl.ir.*;
 import impl.ir.IrInstruction.*;
 import impl.llvm.LlvmPrinter;
 import impl.opt.*;
 import impl.opt.PassManager.Phase;
+import impl.verify.IrVerifier;
 import java.util.*;
 import static impl.ir.IrValue.i1;
 import static impl.ir.IrValue.i32;
@@ -18,6 +20,7 @@ public final class ArchitectureTest {
         diamond();
         loop();
         nestedLoops();
+        unreachableLoopPredecessor();
         redirect();
         schedule();
         IrVerifier.check(module);
@@ -132,6 +135,37 @@ public final class ArchitectureTest {
         check(loops.get(0).preheader().isEmpty() && loops.get(0).exits().equals(Set.of(latch)));
         check(loops.get(1).blocks().equals(Set.of(outer, inner, latch)));
         check(loops.get(1).preheader().orElseThrow() == entry);
+    }
+
+    private static void unreachableLoopPredecessor() {
+        var f = module.addFunction("loop_with_dead_edge", I32, List.of(), false);
+        var entry = f.addBlock("entry");
+        var header = f.addBlock("header");
+        var dead = f.addBlock("dead");
+        var exit = f.addBlock("exit");
+        var i = f.fresh(I32);
+        entry.setTerminator(new Br(header));
+        dead.setTerminator(new Br(header));
+        var phi = new Phi(i, List.of(new Incoming(i32(1), entry), new Incoming(i, header),
+                new Incoming(i32(2), dead)));
+        header.insertPhi(phi);
+        header.setTerminator(new CondBr(i1(false), header, exit));
+        exit.setTerminator(new Ret(i));
+        IrVerifier.check(module);
+
+        // Analysis considers reachable paths but must preserve every physical phi input.
+        var loop = LoopInfo.ANALYSIS.analyze(f).loops().get(0);
+        check(loop.preheader().orElseThrow() == entry);
+        check(loop.blocks().equals(Set.of(header)) && loop.latches().equals(Set.of(header)));
+        check(f.blocks().contains(dead) && header.body().get(0).equals(phi));
+        IrVerifier.check(module);
+
+        check(CfgEditor.removeUnreachableBlocks(f));
+        var dom = DominatorTree.ANALYSIS.analyze(f);
+        check(dom.cfg().predecessors(header).size() == 2);
+        check(new LoopInfo(dom).loops().get(0).preheader().orElseThrow() == entry);
+        check(((Phi) header.body().get(0)).incoming().equals(phi.incoming().subList(0, 2)));
+        IrVerifier.check(module);
     }
 
     private static void redirect() {

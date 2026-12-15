@@ -1,7 +1,7 @@
 package impl.opt;
 
 import impl.ir.IrModule;
-import impl.ir.IrVerifier;
+import impl.verify.IrVerifier;
 import java.util.List;
 
 /** Keep the scheduling policy here. Passes only report whether they modified the IR. */

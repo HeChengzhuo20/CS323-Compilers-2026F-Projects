@@ -1,8 +1,9 @@
-package impl.ir;
+package impl.verify;
 
+import impl.analysis.ControlFlowGraph;
+import impl.analysis.DominatorTree;
+import impl.ir.*;
 import impl.ir.IrInstruction.*;
-import impl.opt.ControlFlowGraph;
-import impl.opt.DominatorTree;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;

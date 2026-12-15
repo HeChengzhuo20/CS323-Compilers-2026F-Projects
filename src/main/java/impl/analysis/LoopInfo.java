@@ -1,4 +1,4 @@
-package impl.opt;
+package impl.analysis;
 
 import impl.ir.IrBasicBlock;
 import java.util.*;
@@ -7,6 +7,10 @@ import java.util.*;
 public final class LoopInfo {
     public static final Analysis<LoopInfo> ANALYSIS = f -> new LoopInfo(DominatorTree.ANALYSIS.analyze(f));
 
+    /**
+     * The preheader is unique among reachable incoming paths. A transformation
+     * requiring a single physical entry must first prune dead edges and reanalyze.
+     */
     public record Loop(IrBasicBlock header, Set<IrBasicBlock> blocks, Set<IrBasicBlock> latches,
                        Optional<IrBasicBlock> preheader, Set<IrBasicBlock> exits) {}
 
@@ -19,6 +23,7 @@ public final class LoopInfo {
             var latches = new LinkedHashSet<IrBasicBlock>();
             var outside = new ArrayList<IrBasicBlock>();
             for (var pred : cfg.predecessors(header)) {
+                if (!cfg.isReachable(pred)) continue;
                 if (dom.dominates(header, pred)) latches.add(pred);
                 else outside.add(pred);
             }
