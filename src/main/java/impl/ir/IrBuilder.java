@@ -74,11 +74,14 @@ public final class IrBuilder {
         return emit(new Gep(function.fresh(Type.PTR), sourceType, base, List.of(indices)));
     }
     public IrValue phi(Type type, Incoming... incoming) {
+        requireOpen();
         for (var in : incoming) {
             if (in.from().parent() != function) throw new IllegalArgumentException("Cross-function phi");
             expect(in.value(), type);
         }
-        return emit(new Phi(function.fresh(type), List.of(incoming)));
+        var phi = new Phi(function.fresh(type), List.of(incoming));
+        block.insertPhi(phi);
+        return phi.result();
     }
     public void br(IrBasicBlock target) { end(new Br(target)); }
     public void condBr(IrValue cond, IrBasicBlock yes, IrBasicBlock no) {

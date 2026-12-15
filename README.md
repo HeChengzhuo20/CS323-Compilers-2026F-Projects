@@ -56,7 +56,7 @@ LLVM IR
 
 ## 2. 接入优化
 
-默认顺序为 `Mem2Reg → ConstantFold → ConstantPropagation → SimplifyCFG → DeadCodeElimination → Inline`。初始版本仅接通六个算法入口，均返回 false，保留无优化基线。每个 Pass 独立一个文件。
+默认顺序为 `Mem2Reg → Inline → ConstantFold → ConstantPropagation → SimplifyCFG → DeadCodeElimination`。初始版本仅接通六个算法入口，均返回 false，保留无优化基线。每个 Pass 独立一个文件。
 
 - 函数级实现 `FunctionPass.runOnFunction(IrFunction)`，框架自动跳过外部声明。
 - 跨函数实现 `Pass.run(IrModule)`，可用于函数内联。只在实际改动时返回 true。管理器先检查输入，再检查每一个返回 true 的 Pass 的输出。

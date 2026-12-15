@@ -9,8 +9,8 @@ public final class PassManager {
     private final List<Pass> passes;
 
     public PassManager() {
-        this(List.of(new Mem2Reg(), new ConstantFold(), new ConstantPropagation(),
-                new SimplifyCFG(), new DeadCodeElimination(), new Inline()));
+        this(List.of(new Mem2Reg(), new Inline(), new ConstantFold(), new ConstantPropagation(),
+                new SimplifyCFG(), new DeadCodeElimination()));
     }
 
     public PassManager(List<? extends Pass> passes) {
