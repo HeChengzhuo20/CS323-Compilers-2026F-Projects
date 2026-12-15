@@ -1,5 +1,6 @@
 package impl.opt;
 
+import impl.analysis.ControlFlowGraph;
 import impl.ir.*;
 import impl.ir.IrInstruction.*;
 import impl.ir.IrValue.Local;

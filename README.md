@@ -10,7 +10,7 @@ Parse Tree
     ▼
 IrModule ──► IrFunction ──► IrBasicBlock ──► body + terminator
     │  impl.opt.PassManager.run(module)
-    │  impl.ir.IrVerifier.check(module)
+    │  impl.verify.IrVerifier.check(module)
     ▼
 IrModule
     │  impl.llvm.LlvmPrinter.print(module)
@@ -23,9 +23,13 @@ LLVM IR
 | 包 | 对外接口 | 约定 |
 |---|---|---|
 | `impl.build` | `IrModule BuildPipeline.build(Splc.ProgramContext program)` | 每次新建 CodegenContext。先注册声明和函数签名，再遍历函数体 |
-| `impl.ir` | `IrBuilder`、`IrRewriter`、`IrCloner`、`IrVerifier` | 模型与修改工具。对象标识值和块，指令不存 LLVM 文本 |
+| `impl.ir` | `IrBuilder`、`IrRewriter`、`IrCloner` | 模型与修改工具。对象标识值和块，指令不存 LLVM 文本 |
+| `impl.analysis` | `Analysis<T>`、`ControlFlowGraph`、`DominatorTree`、`DefUse`、`LoopInfo` | 只读分析，返回当前函数的快照 |
+| `impl.verify` | `IrVerifier.check(module)` | 检查结构、类型和 SSA 支配关系。Phi 的使用点位于相应前驱的末尾 |
 | `impl.opt` | `boolean PassManager.run(IrModule module)` | 按顺序原地修改，返回本轮是否有修改。启用前后不改变程序的可观察行为 |
 | `impl.llvm` | `String LlvmPrinter.print(IrModule module)` | 只读遍历。负责类型、符号、指令和终结指令的文本输出 |
+
+项目内部依赖按 `opt → verify → analysis → ir` 分层，允许直接引用更低层的接口。`ir` 不依赖其他项目包。构建层和输出层直接使用 IR 模型。新增 Pass 时从 `impl.analysis` 导入分析类，从 `impl.verify` 导入验证器。
 
 ### 构建层
 
@@ -47,7 +51,6 @@ LLVM IR
 | `IrInstruction` | Alloca、Load、Store、Binary、Compare、Cast、Call、Gep、Phi、Br、CondBr、Ret |
 | `IrRewriter` | operands、rewrite、replaceAllUses、replaceUses |
 | `IrCloner` | cloneBody、cloneRegion，返回新旧块和值的映射 |
-| `IrVerifier` | check(module) 检查基本块、块内使用顺序、可达块间的 SSA 支配关系、跳转、调用、GEP 索引和 phi。Phi 的使用点在对应前驱的末尾 |
 
 1. 名称内部不带 `%` 或 `@`。用 Local 对象作键，不要用打印出来的临时变量名。参数和指令结果共享函数内命名空间。
 2. `body()` 是只读视图，终结指令单独存储。遍历时要覆盖二者。修改指令数量时可逆序删除或先收集修改计划。
@@ -82,6 +85,8 @@ LLVM IR
 | 内联 | `CfgEditor.splitBlock`、`IrCloner.cloneBody(callee, caller, args)` | 按形参顺序传实参。调用方连接新入口，把各个返回点接到续接块，并合并返回值 |
 | 循环分析与展开 | `LoopInfo.ANALYSIS.analyze(f)`、`IrCloner.cloneRegion(blocks)` | 只识别自然循环，内层优先。同一循环头的回边合并。克隆保留区域外引用，调用方重接边并修复边界 phi |
 
+`LoopInfo` 按可达路径识别 preheader。不可达前驱仍保留在 CFG 和 phi 中。循环变换若要求唯一的实际外部前驱，先用 `CfgEditor.removeUnreachableBlocks(f)` 清理不可达块，再重新分析。Pass 的返回值要计入清理产生的改动。
+
 同一次分析共享快照，避免重复建图。
 
 ```java
@@ -97,11 +102,15 @@ var loops = new LoopInfo(dom).loops();
 在 Debian 项目根目录执行，需要 JDK 17+、Python 3、LLVM 19、Make 和项目内的 ANTLR JAR。
 
 ```bash
+bash scripts/check-all.sh
+```
+
+脚本依次运行课程 `make test`、JDK `jdeps` 包依赖检查、`ArchitectureTest` 和 LLVM IR 验证。任一检查失败就返回非零状态。默认使用仓库内的 ANTLR JAR，可通过环境变量 `ANTLR_JAR` 指定其他路径。
+
+单独查看样例 IR 和运行结果时使用以下命令。
+
+```bash
 export ANTLR_JAR="$PWD/libs/antlr-4.13.2-complete.jar"
-make test
-# 独立检查支配关系、Phi、CFG 修改、克隆和调度，并用 LLVM 验证生成的 IR
-set -o pipefail
-java -cp target/project.jar src/test/java/impl/ArchitectureTest.java --emit-ir | opt-19 -passes=verify -disable-output
 make ir SOURCE=examples/sample.spl
 make run SOURCE=examples/sample.spl STDIN=examples/sample.stdin
 ```

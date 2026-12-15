@@ -1,4 +1,4 @@
-package impl.opt;
+package impl.analysis;
 
 import impl.ir.IrFunction;
 
